@@ -2,6 +2,7 @@ package temporal
 
 import (
 	"context"
+	"os"
 	"time"
 
 	"github.com/testcontainers/testcontainers-go"
@@ -44,8 +45,40 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 		Started:          true,
 	}
 
+	settings := &options{}
 	for _, opt := range opts {
+		if o, ok := opt.(Option); ok {
+			o(settings)
+		}
 		opt.Customize(&genericContainerReq)
+	}
+
+	if settings.YAMLConfig != "" {
+		tmpFile, err := os.CreateTemp("", "temporal-*.yaml")
+		if err != nil {
+			return nil, err
+		}
+		defer os.Remove(tmpFile.Name())
+
+		if _, err := tmpFile.WriteString(settings.YAMLConfig); err != nil {
+			return nil, err
+		}
+
+		genericContainerReq.Files = append(genericContainerReq.Files, testcontainers.ContainerFile{
+			HostFilePath:      tmpFile.Name(),
+			ContainerFilePath: "/etc/temporal/config/docker.yaml",
+			FileMode:          0o644,
+		})
+
+		req.Cmd = append(req.Cmd, "--config", "/etc/temporal/config")
+	}
+
+	if settings.Persistence {
+		req.Cmd = append(req.Cmd, "--db-driver", "sqlite", "--db", "/var/lib/temporal/temporal.db")
+	}
+
+	if settings.LogLevel != "" {
+		req.Cmd = append(req.Cmd, "--log-level", settings.LogLevel)
 	}
 
 	container, err := testcontainers.GenericContainer(ctx, genericContainerReq)
